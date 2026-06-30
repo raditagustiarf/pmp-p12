@@ -1,13 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  
-  await Hive.initFlutter();
-  
-  await Hive.openBox('mahasiswaBox');
-  
+void main() {
   runApp(const MyApp());
 }
 
@@ -18,7 +13,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'CRUD Hive Mahasiswa',
+      title: 'REST API Flutter CRUD',
       theme: ThemeData(primarySwatch: Colors.blue),
       home: const MahasiswaPage(),
     );
@@ -33,160 +28,203 @@ class MahasiswaPage extends StatefulWidget {
 }
 
 class _MahasiswaPageState extends State<MahasiswaPage> {
-  final _mahasiswaBox = Hive.box('mahasiswaBox');
-
-  List<Map<String, dynamic>> _mahasiswaList = [];
-
+  // Base URL API dari modul
+  final String apiUrl = 'https://api.atmaluhur.ac.id/pmp/mahasiswa';
+  
+  List _mahasiswaList = [];
+  
+  // Controller untuk mengambil data dari TextField
   final TextEditingController _nimController = TextEditingController();
   final TextEditingController _namaController = TextEditingController();
+  
+  // Variable untuk melacak apakah sedang mode Edit atau Tambah
+  String? _selectedId;
 
   @override
   void initState() {
     super.initState();
-    _refreshData();
+    _fetchData(); // Ambil data saat aplikasi pertama kali dibuka
   }
 
-  
-  void _refreshData() {
-    final data = _mahasiswaBox.keys.map((key) {
-      final item = _mahasiswaBox.get(key);
-      return {"key": key, "nim": item["nim"], "nama": item["nama"]};
-    }).toList();
-
-    setState(() {
-      _mahasiswaList = data.reversed.toList();
-    });
+  // ==========================================
+  // READ (GET) - Mengambil Data Mahasiswa
+  // ==========================================
+  Future<void> _fetchData() async {
+    try {
+      final response = await http.get(Uri.parse(apiUrl));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        setState(() {
+          // Sesuaikan dengan struktur JSON dari API kampusmu
+          // Asumsi API mengembalikan list data pada key 'data' atau langsung list
+          _mahasiswaList = data is List ? data : data['data'] ?? [];
+        });
+      }
+    } catch (e) {
+      print('Error mengambil data: $e');
+    }
   }
 
-  Future<void> _createData(Map<String, dynamic> newItem) async {
-    await _mahasiswaBox.add(newItem);
-    _refreshData();
-  }
-
-  Future<void> _updateData(int itemKey, Map<String, dynamic> updatedItem) async {
-    await _mahasiswaBox.put(itemKey, updatedItem);
-    _refreshData();
-  }
-
-  Future<void> _deleteData(int itemKey) async {
-    await _mahasiswaBox.delete(itemKey);
-    _refreshData();
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Data Mahasiswa berhasil dihapus!')),
-    );
-  }
-
- 
-  void _showForm(BuildContext context, int? itemKey) {
-    if (itemKey != null) {
-      final existingItem = _mahasiswaList.firstWhere((element) => element['key'] == itemKey);
-      _nimController.text = existingItem['nim'];
-      _namaController.text = existingItem['nama'];
-    } else {
-      _nimController.text = '';
-      _namaController.text = '';
+  // ==========================================
+  // CREATE (POST) & UPDATE (PUT)
+  // ==========================================
+  Future<void> _simpanData() async {
+    if (_nimController.text.isEmpty || _namaController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('NIM dan Nama tidak boleh kosong!')),
+      );
+      return;
     }
 
-    showModalBottomSheet(
-      context: context,
-      elevation: 5,
-      isScrollControlled: true,
-      builder: (_) => Container(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-          top: 15, left: 15, right: 15,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            TextField(
-              controller: _nimController,
-              decoration: const InputDecoration(labelText: 'NIM', border: OutlineInputBorder()),
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _namaController,
-              decoration: const InputDecoration(labelText: 'Nama Mahasiswa', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () async {
-                if (_nimController.text.isEmpty || _namaController.text.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('NIM dan Nama tidak boleh kosong!')),
-                  );
-                  return;
-                }
+    try {
+      if (_selectedId == null) {
+        // JIKA ID KOSONG -> CREATE (POST)
+        await http.post(
+          Uri.parse(apiUrl),
+          body: {
+            'nim': _nimController.text,
+            'nama': _namaController.text,
+          },
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Data berhasil ditambahkan!')));
+      } else {
+        // JIKA ID ADA -> UPDATE (PUT) sesuai modul Hal 9
+        await http.put(
+          Uri.parse('$apiUrl/$_selectedId'),
+          body: {
+            'nim': _nimController.text,
+            'nama': _namaController.text,
+          },
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Data berhasil diubah!')));
+      }
 
-                if (itemKey == null) {
-                  _createData({
-                    "nim": _nimController.text,
-                    "nama": _namaController.text
-                  });
-                } else {
-                  _updateData(itemKey, {
-                    "nim": _nimController.text,
-                    "nama": _namaController.text
-                  });
-                }
+      // Bersihkan form dan refresh data
+      _nimController.clear();
+      _namaController.clear();
+      setState(() {
+        _selectedId = null; // Kembalikan ke mode tambah
+      });
+      _fetchData();
 
-                _nimController.clear();
-                _namaController.clear();
-                Navigator.of(context).pop();
-              },
-              child: Text(itemKey == null ? 'Tambah Data' : 'Update Data'),
-            ),
-            const SizedBox(height: 15),
-          ],
-        ),
-      ),
-    );
+    } catch (e) {
+      print('Error menyimpan data: $e');
+    }
+  }
+
+  // ==========================================
+  // DELETE (DELETE) - Menghapus Data
+  // ==========================================
+  // Sesuai dengan modul Hal 10
+  Future<void> _deleteData(String id) async {
+    try {
+      final response = await http.delete(Uri.parse('$apiUrl/$id'));
+      
+      print('Status Code: ${response.statusCode}');
+      print('Jawaban Server: ${response.body}');
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Perintah hapus terkirim!')),
+      );
+      _fetchData(); 
+    } catch (e) {
+      print('Error menghapus data: $e');
+    }
+  }
+
+  // Fungsi saat tombol Edit (Pensil) diklik
+  void _setEdit(Map data) {
+    setState(() {
+      // Mengisi form dengan data lama yang ingin diubah
+      _selectedId = data['id'].toString(); 
+      _nimController.text = data['nim'].toString();
+      _namaController.text = data['nama'].toString();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Data Mahasiswa (Hive)'),
-        backgroundColor: Colors.blueAccent,
+        title: const Text('REST API Flutter'),
       ),
-      body: _mahasiswaList.isEmpty
-          ? const Center(
-              child: Text('Belum ada data mahasiswa.', style: TextStyle(fontSize: 18)))
-          : ListView.builder(
-              itemCount: _mahasiswaList.length,
-              itemBuilder: (_, index) {
-                final currentItem = _mahasiswaList[index];
-                return Card(
-                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  elevation: 3,
-                  child: ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.person)),
-                    title: Text(currentItem['nama'], style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text('NIM: ${currentItem['nim']}'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.orange),
-                          onPressed: () => _showForm(context, currentItem['key']),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () => _deleteData(currentItem['key']),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+      body: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          children: [
+            // Form NIM
+            TextField(
+              controller: _nimController,
+              decoration: const InputDecoration(
+                labelText: 'NIM',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.number,
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showForm(context, null),
-        child: const Icon(Icons.add),
+            const SizedBox(height: 10),
+            
+            // Form Nama
+            TextField(
+              controller: _namaController,
+              decoration: const InputDecoration(
+                labelText: 'Nama',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 15),
+            
+            // Tombol Simpan
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _simpanData,
+                child: Text(_selectedId == null ? 'Simpan' : 'Update Data'),
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Divider(thickness: 2),
+            
+            Expanded(
+              child: _mahasiswaList.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.builder(
+                      itemCount: _mahasiswaList.length,
+                      itemBuilder: (context, index) {
+                        final data = _mahasiswaList[index];
+                        return Card(
+                          margin: const EdgeInsets.symmetric(vertical: 5),
+                          elevation: 2,
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              child: Text(data['id'].toString()),
+                            ),
+                            title: Text(
+                              data['nama'].toString(),
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            subtitle: Text(data['nim'].toString()),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.edit, color: Colors.blue),
+                                  onPressed: () => _setEdit(data),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete, color: Colors.red),
+                                  onPressed: () => _deleteData(data['id'].toString()),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
